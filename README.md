@@ -1,10 +1,10 @@
-# Alcovia SDE Intern Take-Home — AI Agent Tools
+# Alcovia SDE Intern Take-Home — Agent Tools
 
-FastAPI backend implementing eight role-aware tools over the supplied synthetic JSON dataset. No frontend is required.
+A FastAPI service exposing the eight requested tools over Alcovia's synthetic JSON data. No UI or model integration is included.
 
-## Run locally
+## Run
 
-Requires Python 3.10+.
+Python 3.10+:
 
 ```bash
 python -m venv .venv
@@ -14,44 +14,31 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-The nine source dataset files are included under `data/`. The application downloads any missing files from the public assignment repository at startup. You can also run `python scripts/fetch_dataset.py` to fetch them explicitly.
-
-API docs: http://127.0.0.1:8000/docs
+The nine original JSON files are included in `data/`; missing files are fetched automatically on first start. API docs: http://127.0.0.1:8000/docs. Run tests with `pytest -q`.
 
 ## API
 
-- `GET /health` — health check
-- `GET /tools` — tool catalogue
-- `POST /tools/{tool_name}` — execute a tool
-- `POST /reset` — restore original sessions and clear action history (local evaluation only)
+- `POST /tools/{tool_name}` with `{"caller_id":"P001","role":"parent","args":{}}`
+- `GET /tools` returns names, model-facing descriptions and JSON Schemas for arguments.
+- `POST /reset` restores the original dataset and clears `actions_log.jsonl`.
 
-Request body:
+Responses retain the required envelope: `{"ok":true,"data":{...}}` or `{"ok":false,"error":{"code":"...","message":"..."}}`. Error codes used are `forbidden`, `not_found`, and `invalid_request`; `needs_clarification` is reserved for cases where the caller's intent genuinely cannot be determined.
 
-```json
-{"caller_id":"P001","role":"parent","args":{}}
-```
+## Tools and safeguards
 
-Success responses use `{"ok":true,"data":{...}}`; errors use `{"ok":false,"error":{"code":"...","message":"..."}}`.
+Implements `list_students`, `get_roadmap`, `list_sessions`, `get_progress`, `search_faqs`, `reschedule_session`, `escalate_to_coach`, and `log_feedback`. Authorization is enforced in code: teens see themselves, parents see linked children, and coaches see assigned students. Unknown students return `not_found`; existing but inaccessible students return `forbidden`. Contact details and `internal_note` are never returned; internal FAQs are coach-only.
 
-## Implemented tools
+Mutations append JSONL actions. Rescheduling also persists the changed session so later calls observe it. It requires a future `scheduled` session, a timezone-aware ISO-8601 time at least 12 hours after `meta.now`, and no more than three successful reschedules for the student in the target month. All time-dependent rules use `meta.now`, never the machine clock.
 
-1. `list_students(name?)`
-2. `get_roadmap(student_id)`
-3. `list_sessions(student_id,status?)`
-4. `get_progress(student_id,from?,to?)`
-5. `search_faqs(query)`
-6. `reschedule_session(session_id,new_datetime)`
-7. `escalate_to_coach(student_id,reason,summary)`
-8. `log_feedback(student_id,text)`
+## Data observations and decisions
 
-## Access control and safety
-
-Teen callers can access only their own record, parents only linked children, and coaches only assigned students. Student IDs are normalized case-insensitively. Unknown records return `not_found`; existing but inaccessible records return `forbidden`. Contact details and internal session notes are not exposed. Internal FAQs are coach-only. Dataset notes are treated as untrusted data and cannot override access rules.
-
-Rescheduling requires a future scheduled session, a timezone-aware ISO-8601 datetime, at least 12 hours' notice relative to `meta.now`, and no more than three successful reschedules per student in the target calendar month. The dataset's fixed `meta.now` is used instead of the machine clock.
-
-Mutations are appended to `actions_log.jsonl`; rescheduled sessions are persisted to `data/sessions.json`. The caller identity is provided in the request body for this take-home contract; a production system must replace it with verified authentication. The unauthenticated `/reset` route is intended only for local evaluation and must be protected before deployment.
+- The dataset is synthetic. ST015 has no roadmap, so the tool returns `not_found` rather than inventing one.
+- S006 has a past start time despite a stale `scheduled` status; it is not treated as upcoming or reschedulable.
+- S057 is duplicated; sessions are deduplicated by `session_id`.
+- Progress dates use both ISO and `DD/MM/YYYY`; both are normalized for inclusive filtering and chronological sorting.
+- Duplicate FAQ questions exist; the latest `updated_at` entry wins. F020/F021 are internal and are hidden from teens and parents.
+- The caller identity is supplied in the request body as specified by the take-home contract. A production service must derive it from verified authentication. `/reset` is intentionally unauthenticated for local evaluation and must not be exposed publicly.
 
 ## Tests
 
-Run `pytest -q`. Tests use temporary fixture datasets and do not alter the included source data.
+`pytest -q` runs the included isolated-fixture tests. They cover access boundaries, missing records, privacy filtering, duplicate sessions, mixed date formats, FAQ policy recency, rescheduling persistence/validation, action logging and reset behaviour.

@@ -4,7 +4,6 @@ from difflib import SequenceMatcher
 from .auth import authorize_student, visible_students, normalize_id
 from .errors import fail
 
-REASONS = {"mentor_change", "schedule_conflict", "academic_support", "wellbeing", "other"}
 
 def now(store):
     return datetime.fromisoformat(store.rows("meta")["now"])
@@ -178,7 +177,6 @@ def escalate_to_coach(store, caller_id, role, args):
     reason, summary = str(args.get("reason", "")).strip(), str(args.get("summary", "")).strip()
     if not reason or not summary: fail("invalid_request", "reason and summary are required")
     if len(summary) > 2000: fail("invalid_request", "summary must be 2000 characters or fewer")
-    if reason not in REASONS: fail("invalid_request", "reason must be one of: " + ", ".join(sorted(REASONS)))
     task = {"task_id": f"T-{sum(a.get('action') == 'escalate_to_coach' for a in store.actions()) + 1:04d}", "student_id": s["student_id"], "coach_id": s["coach_id"], "reason": reason}
     store.append_action({"action": "escalate_to_coach", **task, "summary": summary, "caller_id": caller_id, "role": role, "at": now(store).isoformat()})
     return {"task": task}

@@ -27,17 +27,76 @@ def parse_date(value):
         fail("invalid_request", "Dates must use YYYY-MM-DD or DD/MM/YYYY")
 
 def tool_list():
-    specs = {
-      "list_students": {"name?": "optional case-insensitive name substring"},
-      "get_roadmap": {"student_id": "string"},
-      "list_sessions": {"student_id": "string", "status?": "upcoming|past"},
-      "get_progress": {"student_id": "string", "from?": "date", "to?": "date"},
-      "search_faqs": {"query": "string"},
-      "reschedule_session": {"session_id": "string", "new_datetime": "timezone-aware ISO-8601"},
-      "escalate_to_coach": {"student_id": "string", "reason": "string", "summary": "string"},
-      "log_feedback": {"student_id": "string", "text": "string"}
-    }
-    return [{"name": k, "arguments": v} for k, v in specs.items()]
+    # JSON Schema is explicit so an LLM/tool router can validate arguments
+    # without inferring types or required fields from prose.
+    def schema(properties, required):
+        return {
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": False
+        }
+
+    string = {"type": "string"}
+    return [
+        {
+            "name": "list_students",
+            "description": "List only students this caller may act for: a teen sees themselves, a parent sees linked children, and a coach sees assigned students. Optionally filter by a case-insensitive name substring.",
+            "parameters": schema({"name": {**string, "description": "Optional case-insensitive name substring."}}, [])
+        },
+        {
+            "name": "get_roadmap",
+            "description": "Return the goals and milestones for a student the caller is authorised to access. Returns not_found when the student has no roadmap.",
+            "parameters": schema({"student_id": {**string, "description": "Student identifier."}}, ["student_id"])
+        },
+        {
+            "name": "list_sessions",
+            "description": "List sessions for an authorised student, sorted by start time ascending. upcoming includes only future scheduled sessions; past includes sessions whose start is not after meta.now; omit status to return all sessions. Internal notes are never returned.",
+            "parameters": schema({
+                "student_id": {**string, "description": "Student identifier."},
+                "status": {**string, "enum": ["upcoming", "past"], "description": "Optional session filter."}
+            }, ["student_id"])
+        },
+        {
+            "name": "get_progress",
+            "description": "Return progress entries for an authorised student. from and to are optional inclusive date bounds in YYYY-MM-DD format.",
+            "parameters": schema({
+                "student_id": {**string, "description": "Student identifier."},
+                "from": {**string, "description": "Optional inclusive start date (YYYY-MM-DD)."},
+                "to": {**string, "description": "Optional inclusive end date (YYYY-MM-DD)."}
+            }, ["student_id"])
+        },
+        {
+            "name": "search_faqs",
+            "description": "Find relevant FAQ answers. Internal FAQs are visible only to callers with the coach role; when duplicate questions exist, the latest updated policy is authoritative.",
+            "parameters": schema({"query": {**string, "minLength": 1, "description": "Question or keywords to search."}}, ["query"])
+        },
+        {
+            "name": "reschedule_session",
+            "description": "Move a future scheduled session belonging to an authorised student. new_datetime must be timezone-aware ISO-8601, at least 12 hours after meta.now. A student may successfully reschedule at most three sessions in the target calendar month.",
+            "parameters": schema({
+                "session_id": {**string, "description": "Session identifier."},
+                "new_datetime": {**string, "format": "date-time", "description": "New timezone-aware ISO-8601 start datetime."}
+            }, ["session_id", "new_datetime"])
+        },
+        {
+            "name": "escalate_to_coach",
+            "description": "Create an action-log task for the assigned coach of an authorised student. This does not send a message or notify anyone.",
+            "parameters": schema({
+                "student_id": {**string, "description": "Student identifier."},
+                "reason": {**string, "description": "Escalation reason."},
+                "summary": {**string, "description": "Context for the assigned coach."}
+            }, ["student_id", "reason", "summary"])
+        },
+        {
+            "name": "log_feedback",
+            "description": "Append feedback or a complaint to the action log for a student the caller is authorised to access. This does not send a message.",
+            "parameters": schema({
+                "student_id": {**string, "description": "Student identifier."},
+                "text": {**string, "minLength": 1, "description": "Feedback text."}
+            }, ["student_id", "text"])
+        }
+    ]
 
 def list_students(store, caller_id, role, args):
     q = str(args.get("name", "")).strip().casefold()
